@@ -25,8 +25,8 @@ void check_http(BOOL okay, const char* operation) {
 
 std::string sample_body(const LocalSampleEndpoint& endpoint, const std::string& model,
                         std::string instructions, const std::string& context, const Json& input) {
-    // ai.py sends its initial instructions as a user message, then plain role/content messages.
-    // Keep our coordination context in that first message so the task remains the last user message.
+    // The local sample service expects instructions first, then plain role/content messages.
+    // Keep coordination context in the first message so the task stays last.
     Json messages = Json::array({{{"role", "user"}, {"content", ""}}});
     if (!context.empty()) instructions.append("\n\n").append(context);
     for (const auto& item : input) {

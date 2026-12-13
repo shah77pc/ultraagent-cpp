@@ -6,15 +6,28 @@ This repository does not include a hosted model connection. The public executabl
 
 ## Features
 
-- Native terminal interface with a conversation view, prompt editing, compact layout, and keyboard shortcuts.
-- Local HTTP/SSE response streaming with bounded response sizes and explicit loopback URL validation.
-- Conversation history saved in the workspace with redaction of common credential patterns.
-- Agent coordination, workspace editing, browser, and command modules retained as source components. They are not callable through the public sample transport.
-- Unit tests and Windows integration tests, including an HTTP fixture and a ConPTY smoke test.
+- Native terminal conversation view with prompt editing, history navigation, a compact layout, and an agent overview. The composer handles UTF-16 surrogate pairs and word-level movement without splitting a character.
+- Local HTTP/SSE streaming. The client accepts only a validated `127.0.0.1` URL, checks the response content type, and processes complete `data:` lines even when network reads split a UTF-8 character.
+- Persistent conversation history in `.ultraagent/history.json` within the selected workspace. The history store trims entries and redacts several common credential patterns; `--no-history` disables disk persistence.
+- Separate runtime, workspace edit, browser, command, and agent coordination modules. These modules compile and have source-level tests, but the public sample transport does not expose tools.
+- Unit and integration tests for runtime behavior, protocol normalization, editing, terminal layout, local streaming, and native ConPTY input.
 
 ## Architecture
 
-`main.cpp` parses options and starts the runtime. `terminal.cpp` owns the Windows console interface and composes conversation events. `runtime.cpp` coordinates conversation state and tool calls. `model_protocol.cpp` parses streamed messages. `sample_transport.cpp` sends requests only to a validated `127.0.0.1` endpoint. `history.cpp` persists and recalls conversation entries. These modules are built together by CMake as one executable plus a protocol library.
+`main.cpp` parses options and starts the runtime. `terminal.cpp` owns the Windows console interface and consumes runtime events. `runtime.cpp` manages tasks, event queues, and model work. `model_protocol.cpp` builds instructions and normalizes model events. `sample_transport.cpp` sends a text-only request to a validated local endpoint and converts streamed text events into runtime deltas. `history.cpp` persists conversation entries. CMake builds one executable and a static protocol library.
+
+```mermaid
+flowchart LR
+    Person[Terminal input] --> TUI[Terminal and composer]
+    TUI --> Runtime[Runtime task and event queues]
+    Runtime --> Model[Model session]
+    Model --> Transport[Local sample transport]
+    Transport <-->|HTTP POST and SSE| Service[Compatible service on 127.0.0.1]
+    Runtime <--> History[Workspace history store]
+    Runtime --> TUI
+```
+
+The source also defines browser, command, workspace edit, and agent coordination components. The public entry point requires `--no-tools`, so the request path above cannot call them. The model protocol library includes additional response handling logic that is exercised by its unit tests; the local sample service uses the narrower text-only contract below.
 
 ## Build and test
 
@@ -26,22 +39,60 @@ cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-The tests start a local HTTP fixture for sample transport and exercise the TUI in a Windows ConPTY. The executable also supports `--self-test`. For an interactive session, supply your own compatible service on `127.0.0.1`, then run `ultraagent-cpp.exe --sample-url http://127.0.0.1:PORT/api/frame/sample/call?org=ORG --no-tools`. The local service credentials are read from `ULTRAAGENT_SAMPLE_SLUG` and `ULTRAAGENT_SAMPLE_TOKEN`.
+The executable also supports `--self-test`. The eight CTest targets are `runtime`, `tui-layout`, `model-protocol`, `tui-composer`, `tui-command`, `collaboration`, `sample-transport`, and `tui-conpty`. The two integration targets start a local HTTP fixture and exercise the TUI in a Windows ConPTY.
 
-The sample endpoint expects a service that accepts a POST containing the configured slug and token and returns compatible streamed messages. The test fixture in `test_sample_transport.py` demonstrates that contract. The terminal can launch without a running service, but submitting a prompt requires one.
+## Running with a local service
+
+Supply a compatible HTTP/SSE service on `127.0.0.1`, set its slug and token in your own environment, then launch the executable:
+
+```powershell
+$env:ULTRAAGENT_SAMPLE_SLUG = '<local service slug>'
+$env:ULTRAAGENT_SAMPLE_TOKEN = '<local service token>'
+.\build\Release\ultraagent-cpp.exe --workspace . --sample-url 'http://127.0.0.1:PORT/api/frame/sample/call?org=ORG' --no-tools
+```
+
+`PORT` must be between 1 and 65535. `ORG` accepts letters, digits, underscores, hyphens, and periods. An optional `ULTRAAGENT_SAMPLE_TIER` defaults to `default`; `--model` adds a model name to the request payload. `--task` can submit a prompt from the command line. The sample mode rejects `--system-prompt` and any launch without `--no-tools`.
+
+The service receives a JSON POST with `slug`, `token`, `modelTier`, and `messages`. The first message contains the instructions and context; later messages carry conversation text. It must return HTTP 200 with `Content-Type: text/event-stream` and at least one `text` event followed by a `done` event:
+
+```text
+data: {"type":"text","text":"Hello from the local service."}
+
+data: {"type":"done"}
+```
+
+```mermaid
+sequenceDiagram
+    participant UI as Terminal
+    participant RT as Runtime
+    participant ST as Sample transport
+    participant LS as Local service
+    UI->>RT: Submit text prompt
+    RT->>ST: Build text-only request
+    ST->>LS: HTTP POST to 127.0.0.1
+    LS-->>ST: SSE text events
+    ST-->>RT: Response text deltas
+    RT-->>UI: Render streamed reply
+    LS-->>ST: SSE done event
+    ST-->>RT: Response completed
+```
+
+The fixture in `test_sample_transport.py` is the executable contract reference. It also checks malformed events, wrong content types, redirects, missing credentials, parallel tasks, and history across prompts. The terminal can open without a running service; sending a prompt requires one. The transport caps JSON requests at 225,000 bytes, reply text at 1 MiB, and total stream data at 4 MiB.
 
 ## Source map
 
 | Path | Purpose |
 | --- | --- |
-| `terminal.cpp`, `terminal_composer.hpp`, `tui_layout.hpp` | Native terminal interface, text editing, and layout |
-| `runtime.cpp`, `collaboration.hpp`, `workspace.cpp` | Agent runtime and workspace primitives; unavailable in sample mode |
-| `sample_transport.cpp`, `model_protocol.cpp` | Local HTTP/SSE transport and response parsing |
-| `history.cpp` | Persistent conversation history with sensitive string redaction |
+| `main.cpp` | CLI options, startup checks, and executable self-tests |
+| `terminal.cpp`, `terminal_composer.hpp`, `tui_layout.hpp` | Console rendering, text editing, and layout |
+| `runtime.cpp`, `collaboration.hpp` | Task state, agent coordination, and event delivery |
+| `sample_transport.cpp`, `model_protocol.cpp` | Local HTTP/SSE transport and model message handling |
+| `history.cpp` | Persistent conversation history and pattern-based redaction |
+| `workspace.cpp`, `browser.cpp`, `command.cpp` | Tool implementations compiled but unavailable through public sample mode |
 | `test_*.cpp`, `test_*.py` | Unit and Windows integration tests |
 
 ## Limitations and source boundaries
 
-This is a source-only Windows build. It does not ship a model, hosted API connection, compiled executable, or deployable local service. The public sample mode disables tool use and cannot perform agent actions. The repository excludes workspace histories, credentials, logs, downloaded content, and unrelated projects.
+This is a source-only Windows build. It does not ship a model, hosted API connection, compiled executable, or deployable local service. The public sample mode disables tool use and cannot perform agent actions. Its history redaction covers common patterns, not every possible secret; avoid storing sensitive prompts if that matters to your use. The repository excludes workspace histories, credentials, logs, downloaded content, and unrelated projects.
 
 `third_party/json.hpp` is nlohmann JSON 3.12.0, by Niels Lohmann and contributors, under the MIT license. Its license text is at `third_party/LICENSE.nlohmann-json`.
