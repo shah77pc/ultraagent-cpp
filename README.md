@@ -1,5 +1,7 @@
 # UltraAgent C++
 
+[![Windows C++ build and tests](https://github.com/shah77pc/ultraagent-cpp/actions/workflows/windows-ci.yml/badge.svg)](https://github.com/shah77pc/ultraagent-cpp/actions/workflows/windows-ci.yml)
+
 UltraAgent C++ is a Windows terminal interface for an agent-style conversation. The public build connects to a **local loopback sample service** over HTTP and server-sent events. It includes a native TUI, editable prompt composer, conversation history, and test fixtures for protocol and terminal behavior.
 
 The executable runs with `--sample-url` and `--no-tools` to stream replies from a compatible local service. The repository also contains the runtime, browser, workspace editing, and agent coordination modules that support the broader architecture.
