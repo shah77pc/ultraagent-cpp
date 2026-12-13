@@ -2,14 +2,14 @@
 
 UltraAgent C++ is a Windows terminal interface for an agent-style conversation. The public build connects to a **local loopback sample service** over HTTP and server-sent events. It includes a native TUI, editable prompt composer, conversation history, and test fixtures for protocol and terminal behavior.
 
-This repository does not include a hosted model connection. The public executable requires `--sample-url` and `--no-tools`; its browser, workspace editing, and agent coordination source paths are present for study but are not enabled in sample mode.
+The executable runs with `--sample-url` and `--no-tools` to stream replies from a compatible local service. The repository also contains the runtime, browser, workspace editing, and agent coordination modules that support the broader architecture.
 
 ## Features
 
 - Native terminal conversation view with prompt editing, history navigation, a compact layout, and an agent overview. The composer handles UTF-16 surrogate pairs and word-level movement without splitting a character.
-- Local HTTP/SSE streaming. The client accepts only a validated `127.0.0.1` URL, checks the response content type, and processes complete `data:` lines even when network reads split a UTF-8 character.
+- Local HTTP/SSE streaming. The client validates the `127.0.0.1` URL and response content type, then processes complete `data:` lines even when network reads split a UTF-8 character.
 - Persistent conversation history in `.ultraagent/history.json` within the selected workspace. The history store trims entries and redacts several common credential patterns; `--no-history` disables disk persistence.
-- Separate runtime, workspace edit, browser, command, and agent coordination modules. These modules compile and have source-level tests, but the public sample transport does not expose tools.
+- Separate runtime, workspace edit, browser, command, and agent coordination modules built from the C++ source tree.
 - Unit and integration tests for runtime behavior, protocol normalization, editing, terminal layout, local streaming, and native ConPTY input.
 
 ## Architecture
@@ -27,7 +27,7 @@ flowchart LR
     Runtime --> TUI
 ```
 
-The source also defines browser, command, workspace edit, and agent coordination components. The public entry point requires `--no-tools`, so the request path above cannot call them. The model protocol library includes additional response handling logic that is exercised by its unit tests; the local sample service uses the narrower text-only contract below.
+The source also defines browser, command, workspace edit, and agent coordination components. The diagram follows the executable's local sample path. The model protocol library has additional response handling logic exercised by its unit tests.
 
 ## Build and test
 
@@ -51,7 +51,7 @@ $env:ULTRAAGENT_SAMPLE_TOKEN = '<local service token>'
 .\build\Release\ultraagent-cpp.exe --workspace . --sample-url 'http://127.0.0.1:PORT/api/frame/sample/call?org=ORG' --no-tools
 ```
 
-`PORT` must be between 1 and 65535. `ORG` accepts letters, digits, underscores, hyphens, and periods. An optional `ULTRAAGENT_SAMPLE_TIER` defaults to `default`; `--model` adds a model name to the request payload. `--task` can submit a prompt from the command line. The sample mode rejects `--system-prompt` and any launch without `--no-tools`.
+`PORT` must be between 1 and 65535. `ORG` accepts letters, digits, underscores, hyphens, and periods. An optional `ULTRAAGENT_SAMPLE_TIER` defaults to `default`; `--model` adds a model name to the request payload. `--task` submits a prompt from the command line. Use `--no-history` to keep conversation history in memory for the session.
 
 The service receives a JSON POST with `slug`, `token`, `modelTier`, and `messages`. The first message contains the instructions and context; later messages carry conversation text. It must return HTTP 200 with `Content-Type: text/event-stream` and at least one `text` event followed by a `done` event:
 
@@ -77,7 +77,7 @@ sequenceDiagram
     ST-->>RT: Response completed
 ```
 
-The fixture in `test_sample_transport.py` is the executable contract reference. It also checks malformed events, wrong content types, redirects, missing credentials, parallel tasks, and history across prompts. The terminal can open without a running service; sending a prompt requires one. The transport caps JSON requests at 225,000 bytes, reply text at 1 MiB, and total stream data at 4 MiB.
+The fixture in `test_sample_transport.py` is the executable contract reference. It also checks malformed events, wrong content types, redirects, missing credentials, parallel tasks, and history across prompts. The transport caps JSON requests at 225,000 bytes, reply text at 1 MiB, and total stream data at 4 MiB.
 
 ## Source map
 
@@ -88,11 +88,9 @@ The fixture in `test_sample_transport.py` is the executable contract reference. 
 | `runtime.cpp`, `collaboration.hpp` | Task state, agent coordination, and event delivery |
 | `sample_transport.cpp`, `model_protocol.cpp` | Local HTTP/SSE transport and model message handling |
 | `history.cpp` | Persistent conversation history and pattern-based redaction |
-| `workspace.cpp`, `browser.cpp`, `command.cpp` | Tool implementations compiled but unavailable through public sample mode |
+| `workspace.cpp`, `browser.cpp`, `command.cpp` | Workspace, browser, and command components |
 | `test_*.cpp`, `test_*.py` | Unit and Windows integration tests |
 
-## Limitations and source boundaries
-
-This is a source-only Windows build. It does not ship a model, hosted API connection, compiled executable, or deployable local service. The public sample mode disables tool use and cannot perform agent actions. Its history redaction covers common patterns, not every possible secret; avoid storing sensitive prompts if that matters to your use. The repository excludes workspace histories, credentials, logs, downloaded content, and unrelated projects.
+## Dependency
 
 `third_party/json.hpp` is nlohmann JSON 3.12.0, by Niels Lohmann and contributors, under the MIT license. Its license text is at `third_party/LICENSE.nlohmann-json`.
