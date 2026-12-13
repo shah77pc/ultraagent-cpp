@@ -1,0 +1,10 @@
+/build/
+/build-*/
+/.ultraagent/
+__pycache__/
+*.pyc
+*.exe
+*.obj
+*.pdb
+*.log
+build-output.txt
